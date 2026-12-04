@@ -1,5 +1,7 @@
 # opencode-deepseek-offpeak
 
+**Know when DeepSeek is 50% cheaper — right in your OpenCode footer.**
+
 An OpenCode CLI plugin that tracks DeepSeek's peak and off-peak pricing
 windows. It shows the current tariff in the TUI footer, provides a
 `/deepseek` command with the schedule, and toasts when the tariff changes.
@@ -79,3 +81,7 @@ exports in `package.json`.
 - Notifications only fire while the TUI process is running.
 - Prices themselves are not hardcoded; check the DeepSeek pricing page for
   current rates.
+
+## License
+
+MIT. See [LICENSE](./LICENSE).
