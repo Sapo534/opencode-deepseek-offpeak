@@ -27,7 +27,7 @@ Source: <https://api-docs.deepseek.com/quick_start/pricing>
 Clone or symlink this repository into the OpenCode plugins directory:
 
 ```sh
-git clone <repository-url> ~/.config/opencode/plugins/opencode-deepseek-offpeak
+git clone https://github.com/Sapo534/opencode-deepseek-offpeak ~/.config/opencode/plugins/opencode-deepseek-offpeak
 ```
 
 Or point OpenCode at the repository directly in `~/.config/opencode/opencode.jsonc`:
