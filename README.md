@@ -3,7 +3,7 @@
 **Know when DeepSeek is 50% cheaper — right in your OpenCode footer.**
 
 An OpenCode CLI plugin that tracks DeepSeek's peak and off-peak pricing
-windows. It shows the current tariff in the TUI footer, provides a
+windows. It shows the current tariff in the TUI footer and sidebar, provides a
 `/deepseek` command with the schedule, and toasts when the tariff changes.
 
 DeepSeek charges peak rates on weekdays from 01:00-04:00 and 06:00-10:00 UTC.
@@ -20,23 +20,40 @@ Source: <https://api-docs.deepseek.com/quick_start/pricing>
   next transition, today's windows, and the holiday data coverage.
 - A toast when the tariff switches between peak and off-peak while the TUI is
   running.
-- No network requests. The schedule and holiday list are local.
+- A sidebar breakdown of DeepSeek base cost, peak surcharge, actual spend, and
+  off-peak savings for the current chat. In DeepSeek-only chats it hides the
+  built-in spent line; `Base` matches the built-in footer counter.
+- No external network requests. The schedule and holiday list are local.
 
 ## Install
 
-Clone or symlink this repository into the OpenCode plugins directory:
+Clone this repository into the OpenCode plugins directory:
 
 ```sh
 git clone https://github.com/Sapo534/opencode-deepseek-offpeak ~/.config/opencode/plugins/opencode-deepseek-offpeak
 ```
 
-Or point OpenCode at the repository directly in `~/.config/opencode/opencode.jsonc`:
+Or point OpenCode at the repository directly. The server config loads the
+plugin:
 
 ```jsonc
+// ~/.config/opencode/opencode.jsonc
 {
   "plugins": ["/absolute/path/to/opencode-deepseek-offpeak"]
 }
 ```
+
+The TUI config disables the built-in Context section, which this plugin replaces:
+
+```json
+// ~/.config/opencode/cli.json
+{
+  "plugins": ["-opencode.sidebar.context"]
+}
+```
+
+Without the negative entry, Context is duplicated and the built-in spent line
+stays visible.
 
 Config changes are picked up without restarting OpenCode. Use `/reload` if the
 plugin does not appear.
@@ -51,6 +68,43 @@ optional:
 | `DEEPSEEK_OFFPEAK_TZ` | system timezone | IANA timezone for displayed times, for example `UTC` or `Europe/Moscow`. |
 | `DEEPSEEK_OFFPEAK_FOOTER` | enabled | Set to `0` to hide the footer indicators. |
 | `DEEPSEEK_OFFPEAK_NOTIFY` | enabled | Set to `0` to disable tariff-change toasts. |
+
+## Savings in the sidebar
+
+For the current chat the plugin adds a small block next to the usual session
+information:
+
+```
+DeepSeek
+Base       $0.4703
+Peak extra $0.3291
+Spent      $0.7994
+Saved      $0.1412
+```
+
+- **Base** is OpenCode's own cost, calculated with off-peak rates. It matches the
+  built-in footer counter (plus small auxiliary calls). Base and peak extra are
+  shown only when the session had peak requests.
+- **Peak extra** is the surcharge for requests that ran during peak.
+- **Spent** is the estimated actual DeepSeek charge: `Base + Peak extra`.
+- **Saved** is how much lower the bill is because some requests ran during
+  off-peak.
+
+OpenCode reports DeepSeek message cost using off-peak rates. The plugin
+therefore treats an off-peak request as `cost` and a peak request as
+`2 × cost`. Only DeepSeek assistant and compaction messages are counted; title
+generation and other auxiliary usage are not included. These are estimates, not
+an invoice. The built-in OpenCode cost can differ because it also includes other
+models and auxiliary calls.
+
+For a root session the numbers include its subagent sessions, matching the
+built-in cost total. When viewing a child session, only that child is counted.
+
+The plugin replaces the built-in Context section (see the
+`-opencode.sidebar.context` entry in `cli.json`). When every costed
+assistant/compaction request in the session used DeepSeek, the built-in
+`$X spent` line is hidden and the DeepSeek block above becomes the source of
+truth. Sessions that mixed providers keep the built-in total.
 
 ## Holiday data
 
@@ -77,7 +131,8 @@ exports in `package.json`.
 
 ## Limitations
 
-- The plugin reports the pricing window; it does not calculate spend or savings.
+- Savings cover the current chat (including subagents for a root session) and
+  are estimates, not an invoice.
 - Notifications only fire while the TUI process is running.
 - Prices themselves are not hardcoded; check the DeepSeek pricing page for
   current rates.
