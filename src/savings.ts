@@ -10,6 +10,7 @@
 // Summing this gives the real estimated spend, the amount saved by off-peak
 // requests, and the extra paid for requests that happened during peak.
 
+import { OFFICIAL_PROVIDER_IDS } from "./provider.ts"
 import { HOLIDAYS, isPeak } from "./tariff.ts"
 
 export interface SavingsMessage {
@@ -55,13 +56,13 @@ export function applyStep(stats: SavingsStats, cost: number, peak: boolean): Sav
 
 export function calculateSavings(
   messages: readonly SavingsMessage[],
+  officialProviders: ReadonlySet<string> = OFFICIAL_PROVIDER_IDS,
   holidays: ReadonlySet<string> = HOLIDAYS,
 ): SavingsStats {
   let stats = ZERO
 
   for (const message of messages) {
-    if (message.type !== "assistant" && message.type !== "compaction") continue
-    if (message.model?.providerID !== "deepseek") continue
+    if (!isCountedMessage(message, officialProviders)) continue
 
     const cost = message.cost
     const created = message.time?.created
@@ -74,23 +75,50 @@ export function calculateSavings(
   return stats
 }
 
+function isCountedMessage(
+  message: SavingsMessage,
+  officialProviders: ReadonlySet<string>,
+): boolean {
+  if (message.type !== "assistant" && message.type !== "compaction") return false
+  const providerID = message.model?.providerID
+  return providerID !== undefined && officialProviders.has(providerID)
+}
+
+export function countedMessageIDs(
+  messages: readonly SavingsMessage[],
+  officialProviders: ReadonlySet<string> = OFFICIAL_PROVIDER_IDS,
+): ReadonlySet<string> {
+  const ids = new Set<string>()
+  for (const message of messages) {
+    if (!message.id || !isCountedMessage(message, officialProviders)) continue
+    if (typeof message.cost !== "number" || !(message.cost > 0)) continue
+    if (typeof message.time?.created !== "number") continue
+    ids.add(message.id)
+  }
+  return ids
+}
+
 export interface ProviderUsage {
-  readonly deepseek: boolean
+  readonly official: boolean
   readonly foreign: boolean
 }
 
-export function providerUsage(messages: readonly SavingsMessage[]): ProviderUsage {
-  let deepseek = false
+export function providerUsage(
+  messages: readonly SavingsMessage[],
+  officialProviders: ReadonlySet<string> = OFFICIAL_PROVIDER_IDS,
+): ProviderUsage {
+  let official = false
   let foreign = false
 
   for (const message of messages) {
     if (message.type !== "assistant" && message.type !== "compaction") continue
     if (typeof message.cost !== "number" || !(message.cost > 0)) continue
-    if (message.model?.providerID === "deepseek") deepseek = true
+    const providerID = message.model?.providerID
+    if (providerID !== undefined && officialProviders.has(providerID)) official = true
     else foreign = true
   }
 
-  return { deepseek, foreign }
+  return { official, foreign }
 }
 
 export function formatUSD(amount: number): string {

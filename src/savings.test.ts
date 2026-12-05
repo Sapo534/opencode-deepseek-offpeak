@@ -88,23 +88,44 @@ test("applyStep updates running totals", () => {
   assert.deepEqual(offPeak, { spent: 0.01, saved: 0.01, peakExtra: 0, messages: 1 })
 })
 
-test("provider usage distinguishes DeepSeek-only chats", () => {
+test("provider usage distinguishes official DeepSeek chats", () => {
   assert.deepEqual(providerUsage([message(), message({ type: "compaction" })]), {
-    deepseek: true,
+    official: true,
     foreign: false,
   })
   assert.deepEqual(providerUsage([message(), message({ model: { providerID: "anthropic" } })]), {
-    deepseek: true,
+    official: true,
     foreign: true,
   })
   assert.deepEqual(providerUsage([message({ model: { providerID: "anthropic" } })]), {
-    deepseek: false,
+    official: false,
     foreign: true,
   })
   assert.deepEqual(providerUsage([message({ cost: 0 }), message({ type: "user" })]), {
-    deepseek: false,
+    official: false,
     foreign: false,
   })
+})
+
+test("third-party DeepSeek models are excluded from savings", () => {
+  const stats = calculateSavings([
+    message({ model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" } }),
+    message({ model: { providerID: "deepseek", id: "deepseek-flash" } }),
+  ])
+  assert.equal(stats.messages, 1)
+  assert.equal(stats.saved, 0.01)
+})
+
+test("custom official provider sets are honored", () => {
+  const stats = calculateSavings(
+    [
+      message({ model: { providerID: "opencode", id: "deepseek-v4.1-flash-free" } }),
+      message({ model: { providerID: "deepseek", id: "deepseek-flash" } }),
+    ],
+    new Set(["opencode"]),
+  )
+  assert.equal(stats.messages, 1)
+  assert.equal(stats.saved, 0.01)
 })
 
 test("USD formatting keeps useful precision for small amounts", () => {

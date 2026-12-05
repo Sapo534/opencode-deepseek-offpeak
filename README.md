@@ -3,8 +3,9 @@
 **Know when DeepSeek is 50% cheaper — right in your OpenCode footer.**
 
 An OpenCode CLI plugin that tracks DeepSeek's peak and off-peak pricing
-windows. It shows the current tariff in the TUI footer and sidebar, provides a
-`/deepseek` command with the schedule, and toasts when the tariff changes.
+windows. When an official DeepSeek model is selected, it shows the current
+tariff in the TUI footer and sidebar, provides a `/deepseek` command with the
+schedule, and toasts when the tariff changes.
 
 DeepSeek charges peak rates on weekdays from 01:00-04:00 and 06:00-10:00 UTC.
 Everything else is off-peak at half price, including full weekends and Chinese
@@ -15,14 +16,18 @@ Source: <https://api-docs.deepseek.com/quick_start/pricing>
 ## Features
 
 - `DS OFF-PEAK -50% · peak in 2h 13m` and `DS PEAK · off-peak in 41m` in the
-  prompt and home footers.
+  prompt and home footers when the selected model is the official DeepSeek
+  provider.
 - `/deepseek` (alias `/offpeak`) opens a dialog with the current status, the
-  next transition, today's windows, and the holiday data coverage.
+  next transition, today's windows, and the holiday data coverage. With a
+  third-party DeepSeek model it explains why the pricing window does not apply.
 - A toast when the tariff switches between peak and off-peak while the TUI is
-  running.
+  running and an official DeepSeek model is active.
 - A sidebar breakdown of DeepSeek base cost, peak surcharge, actual spend, and
-  off-peak savings for the current chat. In DeepSeek-only chats it hides the
-  built-in spent line; `Base` matches the built-in footer counter.
+  off-peak savings for the current chat. In chats where every costed request
+  used the official DeepSeek provider it hides the built-in spent line; `Base`
+  matches the built-in footer counter. Mixed chats show only the official
+  DeepSeek portion and keep the built-in total.
 - No external network requests. The schedule and holiday list are local.
 
 ## Install
@@ -69,6 +74,26 @@ optional:
 | `DEEPSEEK_OFFPEAK_FOOTER` | enabled | Set to `0` to hide the footer indicators. |
 | `DEEPSEEK_OFFPEAK_NOTIFY` | enabled | Set to `0` to disable tariff-change toasts. |
 
+## Supported providers
+
+The pricing UI applies only to the official DeepSeek API:
+
+- provider id `deepseek`, and
+- a base URL whose host is `api.deepseek.com` (any path), or
+- the official package `@opencode/ai/providers/deepseek` when no custom base URL
+  is configured.
+
+A provider with the right id but a proxy base URL is treated as non-official.
+Third-party DeepSeek models are detected by their model id, name, or family:
+
+- `opencode/deepseek-v4.1-flash-free`
+- `openrouter/deepseek/...`
+- `ollama/...`
+
+When the selected model is not official, the footer status and tariff toasts
+are hidden. `/deepseek` stays available and explains why the pricing window does
+not apply.
+
 ## Savings in the sidebar
 
 For the current chat the plugin adds a small block next to the usual session
@@ -92,19 +117,21 @@ Saved      $0.1412
 
 OpenCode reports DeepSeek message cost using off-peak rates. The plugin
 therefore treats an off-peak request as `cost` and a peak request as
-`2 × cost`. Only DeepSeek assistant and compaction messages are counted; title
-generation and other auxiliary usage are not included. These are estimates, not
-an invoice. The built-in OpenCode cost can differ because it also includes other
-models and auxiliary calls.
+`2 × cost`. Only assistant and compaction messages from the official DeepSeek
+provider are counted; third-party DeepSeek models, title generation, and other
+auxiliary usage are excluded. These are estimates, not an invoice. The built-in
+OpenCode cost can differ because it also includes other models and auxiliary
+calls.
 
 For a root session the numbers include its subagent sessions, matching the
 built-in cost total. When viewing a child session, only that child is counted.
 
 The plugin replaces the built-in Context section (see the
 `-opencode.sidebar.context` entry in `cli.json`). When every costed
-assistant/compaction request in the session used DeepSeek, the built-in
-`$X spent` line is hidden and the DeepSeek block above becomes the source of
-truth. Sessions that mixed providers keep the built-in total.
+assistant/compaction request in the chat used the official DeepSeek provider,
+the built-in `$X spent` line is hidden and the DeepSeek block above becomes the
+source of truth. Chats that mixed providers keep the built-in total and show
+only the official DeepSeek portion in the block.
 
 ## Holiday data
 

@@ -1,13 +1,14 @@
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import {
-  EMPTY_SAVINGS,
   applyStep,
   calculateSavings,
+  countedMessageIDs,
   formatUSD,
   providerUsage,
   type SavingsMessage,
 } from "./savings.ts"
+import { classifyDeepSeek, officialProviderIDs } from "./provider.ts"
 import { contextUsage } from "./usage.ts"
 import {
   formatClock,
@@ -30,30 +31,16 @@ interface StepInfo {
 
 function SidebarSummary(props: { sessionID: string }) {
   const context = usePlugin()
-  const [seedStats, setSeedStats] = createSignal(EMPTY_SAVINGS)
+  const [history, setHistory] = createSignal<readonly SavingsMessage[]>([])
   const [liveSteps, setLiveSteps] = createSignal<
-    ReadonlyMap<string, { cost: number; peak: boolean }>
+    ReadonlyMap<string, { cost: number; peak: boolean; providerID?: string }>
   >(new Map())
-  const [seedUsage, setSeedUsage] = createSignal({ deepseek: false, foreign: false })
-  const [liveUsage, setLiveUsage] = createSignal({ deepseek: false, foreign: false })
 
-  let seeded = new Set<string>()
   let startedSteps = new Map<string, StepInfo>()
   let loadToken = 0
 
   const seed = (messages: readonly SavingsMessage[]) => {
-    const ids = new Set<string>()
-
-    for (const message of messages) {
-      if (message.type !== "assistant" && message.type !== "compaction") continue
-      if (typeof message.cost !== "number" || !(message.cost > 0)) continue
-      if (message.model?.providerID !== "deepseek") continue
-      if (message.id && typeof message.time?.created === "number") ids.add(message.id)
-    }
-
-    seeded = ids
-    setSeedStats(calculateSavings(messages))
-    setSeedUsage(providerUsage(messages))
+    setHistory(messages)
   }
 
   const session = createMemo(() => context.data.session.get(props.sessionID))
@@ -79,6 +66,11 @@ function SidebarSummary(props: { sessionID: string }) {
       session()?.revert?.messageID,
     ),
   )
+  const providers = createMemo(() => context.data.location.provider.list(session()?.location) ?? [])
+  const officialProviders = createMemo(() => officialProviderIDs(providers()))
+  const historyStats = createMemo(() => calculateSavings(history(), officialProviders()))
+  const historyUsage = createMemo(() => providerUsage(history(), officialProviders()))
+  const seeded = createMemo(() => countedMessageIDs(history(), officialProviders()))
 
   const fetchSession = async (sessionID: string): Promise<SavingsMessage[]> => {
     const messages: SavingsMessage[] = []
@@ -108,12 +100,9 @@ function SidebarSummary(props: { sessionID: string }) {
   const loadContext = (sessionIDs: readonly string[], reset: boolean) => {
     const token = ++loadToken
     if (reset) {
-      seeded = new Set()
       startedSteps = new Map()
-      setSeedStats(EMPTY_SAVINGS)
+      setHistory([])
       setLiveSteps(new Map())
-      setSeedUsage({ deepseek: false, foreign: false })
-      setLiveUsage({ deepseek: false, foreign: false })
     }
     void fetchMessages(sessionIDs).then(
       (messages) => {
@@ -130,9 +119,18 @@ function SidebarSummary(props: { sessionID: string }) {
   })
 
   const hideBuiltinCost = createMemo(() => {
-    const seeded = seedUsage()
-    const live = liveUsage()
-    return (seeded.deepseek || live.deepseek) && !(seeded.foreign || live.foreign)
+    const base = historyUsage()
+    const counted = seeded()
+    let official = base.official
+    let foreign = base.foreign
+
+    for (const [id, step] of liveSteps()) {
+      if (counted.has(id)) continue
+      if (step.providerID !== undefined && officialProviders().has(step.providerID)) official = true
+      else foreign = true
+    }
+
+    return official && !foreign
   })
 
   const stopStarted = context.data.on("session.step.started", (event) => {
@@ -148,28 +146,21 @@ function SidebarSummary(props: { sessionID: string }) {
     const id = event.data.assistantMessageID
     const info = startedSteps.get(id)
     startedSteps.delete(id)
-    if (seeded.has(id)) return
+    if (seeded().has(id)) return
 
     const providerID =
       info?.providerID ?? context.data.session.get(event.data.sessionID)?.model?.providerID
     const cost = event.data.cost
     if (!(cost > 0)) return
 
-    if (providerID !== "deepseek") {
-      setLiveUsage((previous) => (previous.foreign ? previous : { ...previous, foreign: true }))
-      return
-    }
-
-    setLiveUsage((previous) => (previous.deepseek ? previous : { ...previous, deepseek: true }))
     const peak = isPeak(new Date(info?.started ?? event.created))
-    setLiveSteps((previous) => new Map(previous).set(id, { cost, peak }))
+    setLiveSteps((previous) => new Map(previous).set(id, { cost, peak, providerID }))
   })
 
   const stopCompaction = context.data.on("session.compaction.ended", (event) => {
     if (!sessionIDs().includes(event.data.sessionID)) return
-    if (event.data.model?.providerID !== "deepseek") return
-    // Compaction events have no message ID, so refresh the seed instead of
-    // trying to merge the result into the incremental state.
+    // Compaction adds a costed message, including third-party ones, so refresh
+    // the history rather than trying to merge the result into live state.
     loadContext(sessionIDs(), false)
   })
 
@@ -181,9 +172,11 @@ function SidebarSummary(props: { sessionID: string }) {
   })
 
   const stats = createMemo(() => {
-    let total = seedStats()
+    let total = historyStats()
+    const counted = seeded()
     for (const [id, step] of liveSteps()) {
-      if (seeded.has(id)) continue
+      if (counted.has(id)) continue
+      if (step.providerID === undefined || !officialProviders().has(step.providerID)) continue
       total = applyStep(total, step.cost, step.peak)
     }
     return total
@@ -243,6 +236,30 @@ export default Plugin.define({
     const showFooter = process.env.DEEPSEEK_OFFPEAK_FOOTER !== "0"
     const notify = process.env.DEEPSEEK_OFFPEAK_NOTIFY !== "0"
 
+    const selectedModel = () => {
+      const current = context.ui.model.current()
+      if (!current) return undefined
+      const info = (context.data.location.model.list(context.location) ?? []).find(
+        (model) => model.providerID === current.providerID && model.id === current.modelID,
+      )
+      return {
+        id: current.modelID,
+        providerID: current.providerID,
+        name: info?.name,
+        family: info?.family,
+        canonical: info?.canonical,
+      }
+    }
+    const selectedProvider = () => {
+      const model = selectedModel()
+      if (!model) return undefined
+      return (context.data.location.provider.list(context.location) ?? []).find(
+        (provider) => provider.id === model.providerID,
+      )
+    }
+    const selectedSource = () => classifyDeepSeek(selectedModel(), selectedProvider())
+    const officialModel = () => selectedSource() === "official"
+
     const [now, setNow] = createSignal(new Date())
     let peak = isPeak(now())
 
@@ -251,7 +268,7 @@ export default Plugin.define({
       const nextPeak = isPeak(next)
       if (nextPeak !== peak) {
         peak = nextPeak
-        if (notify) {
+        if (notify && officialModel()) {
           const at = tariffStatus(next).next.at
           context.ui.toast.show({
             title: "DeepSeek pricing",
@@ -269,6 +286,7 @@ export default Plugin.define({
     const timer = setInterval(tick, TICK_MS)
 
     const status = () => {
+      if (!officialModel()) return null
       const date = now()
       const active = isPeak(date)
       return (
@@ -302,6 +320,20 @@ export default Plugin.define({
           palette: true,
           slash: { name: "deepseek", aliases: ["offpeak"] },
           run: async () => {
+            const source = selectedSource()
+            if (source !== "official") {
+              const model = selectedModel()
+              const provider = selectedProvider()
+              const name = provider?.name ?? model?.providerID ?? "unknown"
+              await context.ui.dialog.alert({
+                title: "DeepSeek pricing",
+                message:
+                  source === "third-party"
+                    ? `This DeepSeek model is served by ${name}, not the official DeepSeek API. Pricing windows do not apply.`
+                    : "Current model is not an official DeepSeek model. Select deepseek/deepseek-flash or deepseek/deepseek-v4-pro.",
+              })
+              return
+            }
             await context.ui.dialog.alert({
               title: "DeepSeek pricing window",
               message: formatDetails(new Date(), timeZone),
